@@ -49,6 +49,7 @@ func implementHandler(agent *runtime.AgentRuntime) sdkmcp.ToolHandlerFor[impleme
 		result, err := agent.Implement(ctx, runtime.ImplementRequest{
 			Prompt:     args.Prompt,
 			Repository: args.Repository,
+			Progress:   progressReporter(ctx, req),
 		})
 		if err != nil {
 			return nil, nil, fmt.Errorf("implement: %w", err)
@@ -62,5 +63,28 @@ func implementHandler(agent *runtime.AgentRuntime) sdkmcp.ToolHandlerFor[impleme
 			Content: []sdkmcp.Content{&sdkmcp.TextContent{Text: text}},
 			IsError: !result.Success,
 		}, nil, nil
+	}
+}
+
+// progressReporter returns a function that forwards runtime progress
+// messages to the client as MCP progress notifications, or nil if the
+// client didn't supply a progress token with this call - a progress
+// notification is only meaningful in relation to a token the client gave
+// us, so there's nothing valid to send without one.
+func progressReporter(ctx context.Context, req *sdkmcp.CallToolRequest) func(string) {
+	token := req.Params.GetProgressToken()
+	if token == nil {
+		return nil
+	}
+
+	var sequence float64
+	return func(message string) {
+		sequence++
+		// Best-effort: a failed notification shouldn't abort the session.
+		_ = req.Session.NotifyProgress(ctx, &sdkmcp.ProgressNotificationParams{
+			ProgressToken: token,
+			Message:       message,
+			Progress:      sequence,
+		})
 	}
 }
