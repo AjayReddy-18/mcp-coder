@@ -8,7 +8,12 @@ import (
 	"os/signal"
 	"syscall"
 
+	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"coding-agent/internal/config"
+	"coding-agent/internal/mcp"
+	"coding-agent/internal/ollama"
+	"coding-agent/internal/runtime"
 )
 
 func main() {
@@ -36,21 +41,31 @@ func run() error {
 		"max_iterations", cfg.MaxIterations,
 	)
 
-	// TODO(phase-5): wire in the MCP server + agent runtime here. For now
-	// this skeleton just proves config, logging, and graceful shutdown work.
-	<-ctx.Done()
+	llmClient := ollama.New(cfg.OllamaHost, cfg.OllamaModel)
+	agent := runtime.New(llmClient, cfg, logger)
+	server := mcp.NewServer(agent, &sdkmcp.Implementation{Name: "coding-agent", Version: "0.1.0"})
 
-	logger.Info("shutdown signal received, stopping server")
+	// Run returns whenever the session ends: the client (Cursor) closing
+	// the pipe is the ordinary way that happens, indistinguishable here
+	// from a real transport fault, so this always exits 0 once the
+	// process has successfully started serving.
+	if runErr := server.Run(ctx, &sdkmcp.StdioTransport{}); runErr != nil {
+		logger.Warn("mcp session ended", "error", runErr)
+	} else {
+		logger.Info("mcp session ended cleanly")
+	}
 	return nil
 }
 
 // newLogger builds a JSON structured logger at the requested level, falling
-// back to info if the level string doesn't parse.
+// back to info if the level string doesn't parse. Logs go to stderr, not
+// stdout: stdout carries the MCP JSON-RPC stream over the stdio transport,
+// and mixing log lines into it would corrupt the protocol.
 func newLogger(level string) *slog.Logger {
 	var lvl slog.Level
 	if err := lvl.UnmarshalText([]byte(level)); err != nil {
 		lvl = slog.LevelInfo
 	}
-	handler := slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: lvl})
+	handler := slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: lvl})
 	return slog.New(handler)
 }
