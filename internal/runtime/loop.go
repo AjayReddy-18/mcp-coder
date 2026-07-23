@@ -69,6 +69,8 @@ func (s *session) handleNoToolCall(iteration int) (done bool, result ImplementRe
 // result (finish) was seen or the bad-call stall guard tripped.
 func (s *session) executeToolCalls(ctx context.Context, calls []llm.ToolCall, iteration int) (done bool, result ImplementResult, err error) {
 	for _, call := range calls {
+		s.reportProgress(fmt.Sprintf("iteration %d: calling %s", iteration, call.Name))
+
 		toolResult, dispatchErr := dispatch(ctx, s.registry, call)
 		if dispatchErr != nil {
 			return false, ImplementResult{}, dispatchErr

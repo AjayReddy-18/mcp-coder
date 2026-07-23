@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -171,5 +172,126 @@ func TestImplement_CanRunTerminalAndInspectGitDiff(t *testing.T) {
 	}
 	if _, statErr := os.Stat(filepath.Join(repo, "out.txt")); statErr != nil {
 		t.Errorf("expected out.txt to exist after run_terminal: %v", statErr)
+	}
+}
+
+func TestImplement_SerializesCallsToTheSameRepository(t *testing.T) {
+	repo := t.TempDir()
+	client := newConcurrencyProbeClient()
+	rt := New(client, testConfig(10), testLogger())
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	for i := 0; i < 2; i++ {
+		go func() {
+			defer wg.Done()
+			rt.Implement(context.Background(), ImplementRequest{Prompt: "x", Repository: repo})
+		}()
+	}
+
+	// Give both goroutines a fair chance to reach the LLM call; only one
+	// should have gotten past the repo lock while the other blocks on it.
+	deadline := time.After(time.Second)
+	for {
+		if client.callCount() >= 1 {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatal("neither call reached Chat within the deadline")
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	time.Sleep(50 * time.Millisecond)
+	if got := client.callCount(); got != 1 {
+		t.Errorf("calls reaching Chat while the first session holds the repo lock = %d, want 1", got)
+	}
+
+	close(client.release)
+	wg.Wait()
+
+	if client.maxInFlight != 1 {
+		t.Errorf("maxInFlight = %d, want 1 (same-repository sessions must never overlap)", client.maxInFlight)
+	}
+	if client.callCount() != 2 {
+		t.Errorf("total calls = %d, want 2 (both sessions should eventually run)", client.callCount())
+	}
+}
+
+func TestImplement_AllowsConcurrentCallsToDifferentRepositories(t *testing.T) {
+	client := newConcurrencyProbeClient()
+	rt := New(client, testConfig(10), testLogger())
+
+	var wg sync.WaitGroup
+	for i := 0; i < 2; i++ {
+		repo := t.TempDir()
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			rt.Implement(context.Background(), ImplementRequest{Prompt: "x", Repository: repo})
+		}()
+	}
+
+	deadline := time.After(time.Second)
+	for {
+		client.mu.Lock()
+		maxInFlight := client.maxInFlight
+		client.mu.Unlock()
+		if maxInFlight >= 2 {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatal("two calls on different repositories never ran concurrently")
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+
+	close(client.release)
+	wg.Wait()
+}
+
+func TestImplement_ReportsProgressPerToolCall(t *testing.T) {
+	repo := t.TempDir()
+	client := &scriptedClient{responses: []llm.Message{
+		toolCallMessage("write_file", map[string]any{"path": "out.txt", "content": "hi"}),
+		toolCallMessage("finish", map[string]any{"summary": "done"}),
+	}}
+
+	var mu sync.Mutex
+	var messages []string
+	progress := func(message string) {
+		mu.Lock()
+		messages = append(messages, message)
+		mu.Unlock()
+	}
+
+	rt := New(client, testConfig(10), testLogger())
+	if _, err := rt.Implement(context.Background(), ImplementRequest{
+		Prompt: "write a file", Repository: repo, Progress: progress,
+	}); err != nil {
+		t.Fatalf("Implement: unexpected error: %v", err)
+	}
+
+	want := []string{"iteration 1: calling write_file", "iteration 2: calling finish"}
+	if len(messages) != len(want) {
+		t.Fatalf("progress messages = %v, want %v", messages, want)
+	}
+	for i, w := range want {
+		if messages[i] != w {
+			t.Errorf("messages[%d] = %q, want %q", i, messages[i], w)
+		}
+	}
+}
+
+func TestImplement_NilProgressIsSafe(t *testing.T) {
+	repo := t.TempDir()
+	client := &scriptedClient{responses: []llm.Message{
+		toolCallMessage("finish", map[string]any{"summary": "done"}),
+	}}
+	rt := New(client, testConfig(10), testLogger())
+
+	if _, err := rt.Implement(context.Background(), ImplementRequest{Prompt: "x", Repository: repo}); err != nil {
+		t.Fatalf("Implement: unexpected error with nil Progress: %v", err)
 	}
 }

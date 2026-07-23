@@ -27,19 +27,35 @@ type session struct {
 	log       *slog.Logger
 	messages  []llm.Message
 
+	// progress, if non-nil, is called once per tool call with a short
+	// human-readable status message - the runtime's only hook for
+	// reporting liveness during a long session. It has no opinion on how
+	// (or whether) that message reaches anyone; internal/mcp is what
+	// turns it into an MCP progress notification, when the client asked
+	// for one.
+	progress func(message string)
+
 	consecutiveNoToolCalls int
 	consecutiveBadCalls    int
 }
 
-func newSession(llmClient llm.Client, registry *tools.Registry, cfg config.Config, log *slog.Logger, prompt string) *session {
+func newSession(llmClient llm.Client, registry *tools.Registry, cfg config.Config, log *slog.Logger, prompt string, progress func(string)) *session {
 	return &session{
 		llmClient: llmClient,
 		registry:  registry,
 		cfg:       cfg,
 		log:       log,
+		progress:  progress,
 		messages: []llm.Message{
 			{Role: llm.RoleSystem, Content: systemPrompt},
 			{Role: llm.RoleUser, Content: prompt},
 		},
+	}
+}
+
+// reportProgress calls the session's progress hook, if one was given.
+func (s *session) reportProgress(message string) {
+	if s.progress != nil {
+		s.progress(message)
 	}
 }
