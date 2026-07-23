@@ -9,22 +9,28 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"path/filepath"
 
 	"coding-agent/internal/config"
 	"coding-agent/internal/llm"
+	"coding-agent/pkg/keyedmutex"
 )
 
 // AgentRuntime executes implementation tasks against a repository, one
-// isolated Session per call.
+// isolated Session per call. Calls targeting the same repository are
+// serialized via repoLocks - two agents editing/committing in the same
+// working tree concurrently would corrupt each other's work - while calls
+// on different repositories run fully in parallel.
 type AgentRuntime struct {
 	llmClient llm.Client
 	cfg       config.Config
 	log       *slog.Logger
+	repoLocks *keyedmutex.Map
 }
 
 // New returns an AgentRuntime backed by the given LLM client.
 func New(llmClient llm.Client, cfg config.Config, log *slog.Logger) *AgentRuntime {
-	return &AgentRuntime{llmClient: llmClient, cfg: cfg, log: log}
+	return &AgentRuntime{llmClient: llmClient, cfg: cfg, log: log, repoLocks: keyedmutex.New()}
 }
 
 // ImplementRequest is a single implementation task.
@@ -50,18 +56,26 @@ func (r *AgentRuntime) Implement(ctx context.Context, req ImplementRequest) (Imp
 		return ImplementResult{}, fmt.Errorf("runtime: prompt must not be empty")
 	}
 
-	registry := buildRegistry(req.Repository, r.cfg)
+	absRepo, err := filepath.Abs(req.Repository)
+	if err != nil {
+		return ImplementResult{}, fmt.Errorf("runtime: resolving repository path: %w", err)
+	}
+
+	unlock := r.repoLocks.Lock(absRepo)
+	defer unlock()
+
+	registry := buildRegistry(absRepo, r.cfg)
 	sess := newSession(r.llmClient, registry, r.cfg, r.log, req.Prompt)
 
-	r.log.Info("implement session starting", "repository", req.Repository)
+	r.log.Info("implement session starting", "repository", absRepo)
 	result, err := sess.run(ctx)
 	if err != nil {
-		r.log.Error("implement session failed", "repository", req.Repository, "error", err)
+		r.log.Error("implement session failed", "repository", absRepo, "error", err)
 		return result, err
 	}
 
 	r.log.Info("implement session finished",
-		"repository", req.Repository,
+		"repository", absRepo,
 		"success", result.Success,
 		"iterations", result.Iterations,
 	)
