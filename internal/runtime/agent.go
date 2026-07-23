@@ -37,6 +37,11 @@ func New(llmClient llm.Client, cfg config.Config, log *slog.Logger) *AgentRuntim
 type ImplementRequest struct {
 	Prompt     string
 	Repository string
+
+	// Progress, if non-nil, is called once per tool call with a short
+	// status message, letting the caller report liveness during a long
+	// session. It is entirely optional; nil means no reporting.
+	Progress func(message string)
 }
 
 // ImplementResult is the outcome of a completed (or aborted) session.
@@ -65,7 +70,7 @@ func (r *AgentRuntime) Implement(ctx context.Context, req ImplementRequest) (Imp
 	defer unlock()
 
 	registry := buildRegistry(absRepo, r.cfg)
-	sess := newSession(r.llmClient, registry, r.cfg, r.log, req.Prompt)
+	sess := newSession(r.llmClient, registry, r.cfg, r.log, req.Prompt, req.Progress)
 
 	r.log.Info("implement session starting", "repository", absRepo)
 	result, err := sess.run(ctx)
