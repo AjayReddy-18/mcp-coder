@@ -16,6 +16,9 @@ func buildRegistry(repoRoot string, cfg config.Config) *tools.Registry {
 	r.Register(tools.NewWriteFileTool(repoRoot))
 	r.Register(tools.NewListDirectoryTool(repoRoot))
 	r.Register(tools.NewSearchFilesTool(repoRoot, cfg.MaxToolOutputBytes))
+	r.Register(tools.NewRunTerminalTool(repoRoot, cfg.ToolTimeout, cfg.MaxToolOutputBytes, cfg.TerminalDenylist))
+	r.Register(tools.NewGitDiffTool(repoRoot, cfg.ToolTimeout, cfg.MaxToolOutputBytes))
+	r.Register(tools.NewRunTestsTool(repoRoot, cfg.ToolTimeout, cfg.MaxToolOutputBytes))
 	r.Register(tools.NewFinishTool())
 	return r
 }

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"coding-agent/internal/config"
 	"coding-agent/internal/llm"
@@ -21,6 +22,7 @@ func testConfig(maxIterations int) config.Config {
 	return config.Config{
 		MaxIterations:      maxIterations,
 		MaxToolOutputBytes: 10_000,
+		ToolTimeout:        5 * time.Second,
 	}
 }
 
@@ -148,5 +150,26 @@ func TestImplement_RejectsEmptyRepositoryOrPrompt(t *testing.T) {
 	}
 	if _, err := rt.Implement(context.Background(), ImplementRequest{Prompt: "", Repository: t.TempDir()}); err == nil {
 		t.Error("Implement: want error for empty prompt")
+	}
+}
+
+func TestImplement_CanRunTerminalAndInspectGitDiff(t *testing.T) {
+	repo := t.TempDir()
+	client := &scriptedClient{responses: []llm.Message{
+		toolCallMessage("run_terminal", map[string]any{"command": "echo hi > out.txt"}),
+		toolCallMessage("git_diff", nil),
+		toolCallMessage("finish", map[string]any{"summary": "created out.txt"}),
+	}}
+
+	rt := New(client, testConfig(10), testLogger())
+	result, err := rt.Implement(context.Background(), ImplementRequest{Prompt: "create a file", Repository: repo})
+	if err != nil {
+		t.Fatalf("Implement: unexpected error: %v", err)
+	}
+	if !result.Success {
+		t.Errorf("Success = false, want true (summary: %q)", result.Summary)
+	}
+	if _, statErr := os.Stat(filepath.Join(repo, "out.txt")); statErr != nil {
+		t.Errorf("expected out.txt to exist after run_terminal: %v", statErr)
 	}
 }

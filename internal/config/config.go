@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -30,6 +31,12 @@ type Config struct {
 	// MaxToolOutputBytes caps how much output a single tool result may feed back
 	// into the conversation, protecting the model's context window.
 	MaxToolOutputBytes int
+
+	// TerminalDenylist holds substrings that, if present in a run_terminal or
+	// run_tests command, cause the tool to refuse to execute it. Empty by
+	// default: this is a local dev tool running on the user's own machine
+	// with the same trust model as Aider/Cline, not a hardened sandbox.
+	TerminalDenylist []string
 }
 
 // defaults returns a Config populated with production-sane defaults.
@@ -83,5 +90,22 @@ func Load() (Config, error) {
 		cfg.MaxToolOutputBytes = n
 	}
 
+	if v, ok := os.LookupEnv("AGENT_TERMINAL_DENYLIST"); ok {
+		cfg.TerminalDenylist = splitNonEmpty(v, ",")
+	}
+
 	return cfg, nil
+}
+
+// splitNonEmpty splits s on sep, trims whitespace from each part, and drops
+// empty parts.
+func splitNonEmpty(s, sep string) []string {
+	var out []string
+	for _, part := range strings.Split(s, sep) {
+		trimmed := strings.TrimSpace(part)
+		if trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
 }
