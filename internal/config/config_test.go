@@ -27,6 +27,7 @@ func TestLoad_EnvOverrides(t *testing.T) {
 	t.Setenv("AGENT_MAX_ITERATIONS", "10")
 	t.Setenv("AGENT_TOOL_TIMEOUT", "30s")
 	t.Setenv("AGENT_MAX_TOOL_OUTPUT_BYTES", "1024")
+	t.Setenv("AGENT_TERMINAL_DENYLIST", "rm -rf /, sudo ,  ")
 
 	cfg, err := Load()
 	if err != nil {
@@ -46,6 +47,15 @@ func TestLoad_EnvOverrides(t *testing.T) {
 	}
 	if cfg.MaxToolOutputBytes != 1024 {
 		t.Errorf("MaxToolOutputBytes = %d, want 1024", cfg.MaxToolOutputBytes)
+	}
+	wantDenylist := []string{"rm -rf /", "sudo"}
+	if len(cfg.TerminalDenylist) != len(wantDenylist) {
+		t.Fatalf("TerminalDenylist = %v, want %v", cfg.TerminalDenylist, wantDenylist)
+	}
+	for i, want := range wantDenylist {
+		if cfg.TerminalDenylist[i] != want {
+			t.Errorf("TerminalDenylist[%d] = %q, want %q", i, cfg.TerminalDenylist[i], want)
+		}
 	}
 }
 
